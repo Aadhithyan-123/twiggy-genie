@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #FAFAF8;
+  --surface: #FFFFFF;
+  --border: #E8E6E1;
+  --ink: #141413;
+  --accent: #D94E1F;
+  --sage: #1E6F50;
+  --amber: #B45309;
+  --danger: #B91C1C;
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  background-color: var(--canvas);
+  color: var(--ink);
+}
+
+.font-editorial {
+  font-family: "Instrument Serif", Georgia, serif;
+}
+
+.font-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
