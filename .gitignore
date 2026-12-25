@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+backend/.env
+frontend/.env
+eval/.env
+eval/results/
+*.log
+.DS_Store

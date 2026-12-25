@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #FAFAF8;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3F2EE;
+  --border: #E8E6E1;
+  --border-strong: #D5D2CA;
+  --ink: #141413;
+  --ink-muted: #5C5A55;
+  --accent: #D94E1F;
+  --accent-hover: #BF4319;
+  --accent-tint: #FDF2EE;
+  --safe: #1E6F50;
+  --safe-tint: #EDF6F2;
+  --amber: #B45309;
+  --amber-tint: #FEF6EA;
+  --blocked: #B91C1C;
+  --blocked-tint: #FCEEEE;
+}
+
+@theme {
+  --color-canvas: #FAFAF8;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F3F2EE;
+  --color-line: #E8E6E1;
+  --color-line-strong: #D5D2CA;
+  --color-ink: #141413;
+  --color-muted: #5C5A55;
+  --color-saffron: #D94E1F;
+  --color-saffron-hover: #BF4319;
+  --color-safe: #1E6F50;
+  --color-amber-gate: #B45309;
+  --color-blocked: #B91C1C;
+
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--canvas);
+  color: var(--ink);
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.font-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
