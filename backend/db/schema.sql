@@ -166,3 +166,21 @@ CREATE INDEX IF NOT EXISTS idx_group_items_group_id ON group_items(group_order_i
 ALTER TABLE confirmations ADD COLUMN IF NOT EXISTS restaurant_id TEXT REFERENCES restaurants(id);
 ALTER TABLE group_orders ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'LOCKED';
 ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_city TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_address TEXT;
+
+ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS group_share_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_share_code TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_mode TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS group_members TEXT[];
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens(user_id);

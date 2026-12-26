@@ -30,14 +30,33 @@ interface ToastState {
   message: string;
 }
 
+const CHAT_TTL_MS = 60 * 60 * 1000; // 1 hour
+
 function loadChatMessages(userId: string): ChatMessage[] {
   try {
     const raw = sessionStorage.getItem(`twiggy_chat_${userId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ChatMessage[]) : [];
+    if (Array.isArray(parsed)) return parsed as ChatMessage[];
+    if (parsed && typeof parsed === "object" && Array.isArray(parsed.messages)) {
+      if (typeof parsed.savedAt === "number" && Date.now() - parsed.savedAt > CHAT_TTL_MS) {
+        sessionStorage.removeItem(`twiggy_chat_${userId}`);
+        return [];
+      }
+      return parsed.messages as ChatMessage[];
+    }
+    return [];
   } catch {
     return [];
+  }
+}
+
+function clearChatStorage(userId?: string | null) {
+  if (!userId) return;
+  try {
+    sessionStorage.removeItem(`twiggy_chat_${userId}`);
+  } catch {
+    // ignore
   }
 }
 
@@ -48,6 +67,8 @@ export function App() {
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [cartHighlighted, setCartHighlighted] = useState(false);
+  const [focusedCartRestId, setFocusedCartRestId] = useState<string | null>(null);
+  const [cartPopoverOpen, setCartPopoverOpen] = useState(true);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [tab, setTab] = useState<AppTab>("genie");
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
@@ -89,11 +110,18 @@ export function App() {
     setChatMessages(loadChatMessages(user.id));
   }, [user?.id]);
 
-  // Persist Genie chat history across tab switches & reloads within the session
+  // Persist Genie chat history for 1 hour across tab switches within the session
   useEffect(() => {
     if (!user) return;
     try {
-      sessionStorage.setItem(`twiggy_chat_${user.id}`, JSON.stringify(chatMessages.slice(-50)));
+      if (chatMessages.length === 0) {
+        sessionStorage.removeItem(`twiggy_chat_${user.id}`);
+        return;
+      }
+      sessionStorage.setItem(
+        `twiggy_chat_${user.id}`,
+        JSON.stringify({ messages: chatMessages.slice(-50), savedAt: Date.now() }),
+      );
     } catch {
       // ignore storage quota errors
     }
@@ -132,11 +160,14 @@ export function App() {
     [refreshOrders, refreshContext],
   );
 
-  // Always reset any stale /group/... URL and land on Genie Chat after Sign In / Sign Up / Guest Launch
+  // Always reset any stale /group/... URL, clear prior Genie chat on fresh Sign In, and land on Genie Chat
   const handleAuthenticated = useCallback((nextUser: UserProfile) => {
     if (window.location.pathname.startsWith("/group/")) {
       window.history.replaceState({}, "", "/");
     }
+    clearChatStorage(nextUser.id);
+    setChatMessages([]);
+    setPendingPrompt(null);
     setTab("genie");
     setUser(nextUser);
   }, []);
@@ -274,6 +305,18 @@ export function App() {
           refreshContext();
           showSuccess("Profile saved and guardrails updated.");
         }}
+        onAccountDeleted={() => {
+          if (user) clearChatStorage(user.id);
+          setToken(null);
+          setUser(null);
+          setCart(EMPTY_CART);
+          setOrders([]);
+          setChatMessages([]);
+          setPendingPrompt(null);
+          setProfileOpen(false);
+          setTab("genie");
+        }}
+        onSuccess={showSuccess}
         onError={showError}
       />
 
@@ -325,8 +368,16 @@ export function App() {
           {tab === "weather" && (
             <WeatherSuggestionsTab
               user={user}
+              cart={cart}
               context={context}
-              onAskGenie={handleAskGenie}
+              onRefreshContext={refreshContext}
+              onOpenGenie={() => {
+                setTab("genie");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onCartUpdated={refreshCart}
+              onError={showError}
+              onSuccess={showSuccess}
             />
           )}
           {tab === "orders" && (
@@ -362,6 +413,8 @@ export function App() {
             <CartDrawer
               cart={cart}
               highlighted={cartHighlighted}
+              focusedRestId={focusedCartRestId}
+              onFocusRestChange={setFocusedCartRestId}
               onCartUpdated={refreshCart}
               onOrderPlaced={(orderId) => handleOrderPlaced(orderId)}
               onError={showError}
@@ -386,71 +439,110 @@ export function App() {
         )}
       </main>
 
-      {/* Bottom dock for active orders / mobile quick cart access */}
+      {/* Bottom-right floating multi-restaurant Cart popover matching reference design */}
       {showBottomDock && (
-        <div
-          className={`pointer-events-none fixed inset-x-0 bottom-3 z-40 px-4 ${
-            activeOrders.length === 0 ? "lg:hidden" : ""
-          }`}
-        >
-          <div className="pointer-events-auto mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E8E6E1] bg-white/95 p-2 shadow-xl backdrop-blur">
-            {cart.item_count > 0 && (
-              <button
-                type="button"
-                onClick={handleCartClick}
-                className="flex min-w-[200px] flex-1 items-center justify-between gap-3 rounded-lg bg-[#1E6F50] px-4 py-2 text-left text-white transition-colors hover:bg-[#17573E]"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/80">
-                    {cart.restaurants.length > 1
-                      ? `${cart.restaurants.length} restaurants in cart`
-                      : cart.restaurant_name ?? "Your Cart"}
-                  </p>
-                  <p className="font-num text-xs font-bold">
-                    {cart.item_count} item{cart.item_count === 1 ? "" : "s"} · ₹
-                    {cart.grand_total_amount || cart.total_amount}
-                  </p>
-                </div>
-                <span className="shrink-0 rounded bg-white/15 px-2.5 py-1 text-[11px] font-semibold">
-                  View Cart →
-                </span>
-              </button>
-            )}
+        <div className="pointer-events-none fixed inset-x-0 bottom-3 z-40 px-4">
+          <div className="mx-auto flex max-w-[1360px] flex-wrap items-end justify-between gap-3">
+            {/* Active orders pills on left */}
+            <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+              {activeOrders.slice(0, 2).map((order) => (
+                <button
+                  key={order.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedOrderId(order.id);
+                    setTab("orders");
+                  }}
+                  className="flex min-w-[180px] items-center justify-between gap-2 rounded-xl border border-[#E85D04]/35 bg-white px-3.5 py-2 text-left shadow-lg transition-colors hover:border-[#E85D04]"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#E85D04]">
+                      {order.status.replaceAll("_", " ")}
+                    </p>
+                    <p className="truncate text-xs font-semibold text-[#141413]">
+                      {order.restaurant_name ?? order.restaurant_id}
+                    </p>
+                  </div>
+                  <span className="font-num shrink-0 rounded bg-[#FFF5F1] px-2 py-0.5 text-[11px] font-bold text-[#E85D04]">
+                    {order.eta_mins}m
+                  </span>
+                </button>
+              ))}
+              {activeOrders.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() => setTab("orders")}
+                  className="rounded-xl bg-[#141413] px-3 py-2 text-[11px] font-semibold text-white shadow-lg hover:bg-[#E85D04]"
+                >
+                  +{activeOrders.length - 2} more
+                </button>
+              )}
+            </div>
 
-            {activeOrders.length > 0 && (
-              <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-2">
-                {activeOrders.slice(0, 2).map((order) => (
-                  <button
-                    key={order.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrderId(order.id);
-                      setTab("orders");
-                    }}
-                    className="flex min-w-[180px] flex-1 items-center justify-between gap-2 rounded-lg border border-[#D94E1F]/35 bg-[#FFF5F1] px-3 py-2 text-left transition-colors hover:border-[#D94E1F]"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#D94E1F]">
-                        {order.status.replaceAll("_", " ")}
-                      </p>
-                      <p className="truncate text-xs font-semibold text-[#141413]">
-                        {order.restaurant_name ?? order.restaurant_id}
+            {/* Expandable Your Carts (N) — Latest on Top popover */}
+            {cart.item_count > 0 && (
+              <div className="pointer-events-auto ml-auto flex w-64 flex-col gap-2">
+                {cartPopoverOpen && cart.restaurants.length > 0 && (
+                  <div className="overflow-hidden rounded-xl border border-[#E6E2DC] bg-white shadow-xl">
+                    <div className="border-b border-[#E6E2DC] bg-[#FAFAF8] px-3 py-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5C5A55]">
+                        Your Carts ({cart.restaurants.length}) — Latest on Top
                       </p>
                     </div>
-                    <span className="font-num shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-bold text-[#D94E1F]">
-                      {order.eta_mins}m
-                    </span>
-                  </button>
-                ))}
-                {activeOrders.length > 2 && (
+                    <div className="max-h-56 divide-y divide-[#E6E2DC]/70 overflow-y-auto">
+                      {cart.restaurants.map((g) => (
+                        <button
+                          key={g.restaurant_id}
+                          type="button"
+                          onClick={() => {
+                            setFocusedCartRestId(g.restaurant_id);
+                            setTab("cart");
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-[#FFF8F4]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[#141413]">
+                              {g.restaurant_name}
+                            </p>
+                            <p className="text-[10px] text-[#5C5A55]">
+                              {g.item_count} item{g.item_count === 1 ? "" : "s"}
+                            </p>
+                          </div>
+                          <span className="font-num shrink-0 text-xs font-bold text-[#E85D04]">
+                            ₹{g.subtotal}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#E85D04] px-3.5 py-2.5 text-white shadow-xl">
                   <button
                     type="button"
-                    onClick={() => setTab("orders")}
-                    className="rounded-lg bg-[#141413] px-3 py-2 text-[11px] font-semibold text-white hover:bg-[#D94E1F]"
+                    onClick={() => {
+                      setTab("cart");
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    className="min-w-0 flex-1 text-left"
                   >
-                    +{activeOrders.length - 2} more
+                    <p className="truncate text-xs font-bold">
+                      {cart.restaurants.length} Restaurant{cart.restaurants.length === 1 ? "" : "s"} in Cart
+                    </p>
+                    <p className="font-num text-[10px] text-white/90">
+                      {cart.item_count} item{cart.item_count === 1 ? "" : "s"} · ₹
+                      {cart.grand_total_amount || cart.total_amount}
+                    </p>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setCartPopoverOpen((prev) => !prev)}
+                    className="shrink-0 rounded-md bg-white/20 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/30"
+                  >
+                    {cartPopoverOpen ? "Hide" : "Show"}
+                  </button>
+                </div>
               </div>
             )}
           </div>

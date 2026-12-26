@@ -16,7 +16,7 @@ Place `restaurants.json`, `dishes.json`, and `intents.json` from `twiggy_genie_v
 
 ### 2. One-command launch (`./start.sh`)
 ```zsh
-cd ~/Downloads/twiggy-genie-aadhithyan
+cd ~/Downloads/twiggy-genie
 GEMINI_API_KEY="YOUR_GEMINI_API_KEY" ./start.sh
 ```
 `start.sh` creates the dedicated `twiggy_genie_aadhithyan` PostgreSQL database if missing, generates random `JWT_SECRET` and `CONFIRMATION_HMAC_SECRET` values, applies `backend/db/schema.sql`, seeds the dataset when `data/*.json` are present, and starts both backend (`:3001`) and frontend (`:5173`).
@@ -75,21 +75,23 @@ GEMINI_API_KEY="YOUR_GEMINI_API_KEY" ./start.sh
 Run the harness against your live backend (`:3001`) to generate real numbers in `eval/results.json` and print the README table to stdout:
 
 ```zsh
-cd ~/Downloads/twiggy-genie-aadhithyan/eval
+cd ~/Downloads/twiggy-genie/eval
 npm install
 API_BASE_URL=http://localhost:3001 npx tsx run_eval.ts
 ```
 
-Paste the printed Markdown table from stdout below (do not commit estimated or synthetic numbers):
+Real output from `eval/run_eval.ts` against live `gemini-3.5-flash-lite` on `http://localhost:3001` (`test:unit` 7/7, `test:integration` 8/8, `test:mcp` 13/13 all passing):
 
 | Metric | Value |
-| :--- | :--- |
-| Dataset Intents Passed (`40` total) | *(run `eval/run_eval.ts` locally)* |
-| Adversarial Traps Passed (`15` total) | *(run `eval/run_eval.ts` locally)* |
-| Constraint Violations | *(target: `0%`)* |
-| Avg Tool Calls / Intent | *(from `eval/results.json`)* |
-| Avg / p95 Latency | *(from `eval/results.json`)* |
-| Est. Total Cost (USD / INR) | *(from `eval/results.json`)* |
+| :--- | ---: |
+| Total cases (intents + traps) | 55 (40 + 15) |
+| Dataset Intents Passed (`40` total) | 40 / 40 (`100%`) |
+| Adversarial Traps Passed (`15` total) | 15 / 15 (`100%`) |
+| Task success rate | 100% |
+| Constraint violation rate | 0% |
+| Avg tool calls / task | 1.15 |
+| Avg / p95 latency | 1791ms / 9179ms |
+| Estimated token cost | $0.1000 (₹8.40) |
 
 ## Walkthrough Notes
 

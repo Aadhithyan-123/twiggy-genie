@@ -70,13 +70,29 @@ export function OrderTracker({
     }
   };
 
+  const isToday = (iso?: string) => {
+    if (!iso) return false;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return false;
+    const now = new Date();
+    return (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    );
+  };
+
   const currentOrders = orders.filter((o) => {
     const s = liveStatus[o.id]?.status ?? o.status;
     return s !== "DELIVERED" && s !== "CANCELLED";
   });
+  const recentlyDeliveredOrders = orders.filter((o) => {
+    const s = liveStatus[o.id]?.status ?? o.status;
+    return s === "DELIVERED" && isToday(o.updated_at || o.created_at);
+  });
   const previousOrders = orders.filter((o) => {
     const s = liveStatus[o.id]?.status ?? o.status;
-    return s === "DELIVERED" || s === "CANCELLED";
+    return s === "CANCELLED" || (s === "DELIVERED" && !isToday(o.updated_at || o.created_at));
   });
 
   if (orders.length === 0) {
@@ -127,10 +143,44 @@ export function OrderTracker({
                 {status.replaceAll("_", " ")}
               </span>
             </div>
-            <p className="font-num mt-0.5 text-[11px] text-[#78716C]">
-              {order.confirmation_id} · {order.items_snapshot.length} dish
-              {order.items_snapshot.length === 1 ? "" : "es"}
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <p className="font-num text-[11px] text-[#78716C]">
+                {order.confirmation_id} · {order.items_snapshot.length} dish
+                {order.items_snapshot.length === 1 ? "" : "es"}
+              </p>
+              {(order.group_share_code || order.confirmation_id?.startsWith("grp_")) && (() => {
+                const code = order.group_share_code ?? order.confirmation_id.split("_")[1]?.toUpperCase() ?? "";
+                if (!code) return null;
+                const modeLabel = order.group_mode ?? "Group";
+                const members = order.group_members ?? [];
+                return (
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded border border-[#0F766E]/30 bg-[#F0FDFA] px-1.5 py-0.5 text-[10px] font-semibold text-[#0F766E]">
+                      GROUP ORDER ID: {code}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void navigator.clipboard?.writeText(code);
+                          onSuccess(`Copied group code ${code}`);
+                        }}
+                        className="underline hover:text-[#0F172A]"
+                      >
+                        Copy
+                      </button>
+                    </span>
+                    <span className="rounded bg-[#0F172A]/8 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F172A]">
+                      {modeLabel} Order
+                    </span>
+                    {members.length > 0 && (
+                      <span className="text-[10px] font-medium text-[#475569]">
+                        People: {members.join(", ")}
+                      </span>
+                    )}
+                  </span>
+                );
+              })()}
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
@@ -242,12 +292,25 @@ export function OrderTracker({
         </section>
 
         <section className="space-y-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[#1E6F50]">
+            Recently Delivered Orders ({recentlyDeliveredOrders.length})
+          </h2>
+          {recentlyDeliveredOrders.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-[#E8E6E1] bg-white px-4 py-5 text-center text-xs text-[#5C5A55]">
+              Orders delivered today will appear here.
+            </p>
+          ) : (
+            <div className="space-y-2.5">{recentlyDeliveredOrders.map(renderOrderCard)}</div>
+          )}
+        </section>
+
+        <section className="space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-[#5C5A55]">
             Previous Orders ({previousOrders.length})
           </h2>
           {previousOrders.length === 0 ? (
             <p className="rounded-lg border border-dashed border-[#E8E6E1] bg-white px-4 py-5 text-center text-xs text-[#5C5A55]">
-              Delivered and cancelled orders will appear here.
+              Yesterday&apos;s and earlier orders will appear here.
             </p>
           ) : (
             <div className="space-y-2.5">{previousOrders.map(renderOrderCard)}</div>

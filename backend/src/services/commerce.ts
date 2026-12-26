@@ -149,6 +149,9 @@ export interface OrderRecord {
   confirmation_id: string;
   created_at: string;
   updated_at: string;
+  group_share_code?: string;
+  group_mode?: string;
+  group_members?: string[];
 }
 
 export type OrderStatus =
@@ -529,7 +532,7 @@ export async function addToCart(
     const dishResult = await client.query(
       `SELECT
          d.id, d.name, d.restaurant_id, d.price, d.diet, d.is_jain, d.allergens,
-         r.name AS restaurant_name, r.is_open AS restaurant_is_open
+         r.name AS restaurant_name, r.is_open AS restaurant_is_open, r.city AS restaurant_city
        FROM dishes d
        JOIN restaurants r ON r.id = d.restaurant_id
        WHERE d.id = $1`,
@@ -539,6 +542,17 @@ export async function addToCart(
     const dish = dishResult.rows[0];
     if (!dish) {
       throw new DomainError(404, "DISH_NOT_FOUND", `Dish ${dishId} not found`);
+    }
+
+    const restCity = String(dish.restaurant_city ?? "").trim();
+    const userCity = String(user.city ?? "").trim();
+    if (restCity && userCity && restCity.toLowerCase() !== userCity.toLowerCase()) {
+      throw new DomainError(
+        409,
+        "DIFFERENT_CITY",
+        `${dish.restaurant_name} is in ${restCity}, not your current city (${userCity}). Switch your city in Profile or choose a restaurant in ${userCity}.`,
+        { restaurant_id: dish.restaurant_id, restaurant_city: restCity, user_city: userCity },
+      );
     }
 
     if (!dish.restaurant_is_open) {
@@ -649,6 +663,17 @@ export async function previewOrder(
       : cart.restaurants[0];
     if (!target || target.items.length === 0) {
       throw new DomainError(400, "EMPTY_CART", "Cart is empty. Add items before previewing an order.");
+    }
+
+    const restCityRes = await client.query(`SELECT city FROM restaurants WHERE id = $1`, [target.restaurant_id]);
+    const restCity = String(restCityRes.rows[0]?.city ?? "").trim();
+    if (restCity && user.city && restCity.toLowerCase() !== user.city.trim().toLowerCase()) {
+      throw new DomainError(
+        409,
+        "DIFFERENT_CITY",
+        `${target.restaurant_name} is in ${restCity}, not your current city (${user.city}). Switch back to ${restCity} in Profile or clear those cart items before ordering.`,
+        { restaurant_id: target.restaurant_id, restaurant_city: restCity, user_city: user.city },
+      );
     }
 
     for (const item of target.items) {
@@ -811,10 +836,39 @@ export async function placeOrder(
       [confirmationId, reconfirmHighValue],
     );
 
+    // Detect if this restaurant's cart items came from a group order
+    const grpTagRes = await client.query(
+      `SELECT ci.group_share_code
+       FROM cart_items ci
+       JOIN dishes d ON d.id = ci.dish_id
+       WHERE ci.user_id = $1 AND d.restaurant_id = $2 AND ci.group_share_code IS NOT NULL
+       LIMIT 1`,
+      [user.id, target.restaurant_id],
+    );
+    const groupShareCode = (grpTagRes.rows[0]?.group_share_code as string | undefined) ?? null;
+    let groupMode: string | null = null;
+    let groupMembers: string[] | null = null;
+    if (groupShareCode) {
+      const gmRes = await client.query(
+        `SELECT g.mode, ARRAY_AGG(gm.display_name ORDER BY gm.joined_at ASC) AS member_names
+         FROM group_orders g
+         LEFT JOIN group_members gm ON gm.group_order_id = g.id
+         WHERE g.share_code = $1
+         GROUP BY g.mode`,
+        [groupShareCode],
+      );
+      if (gmRes.rows[0]) {
+        groupMode = String(gmRes.rows[0].mode) === "OPEN" ? "Multi" : "Single";
+        groupMembers = Array.isArray(gmRes.rows[0].member_names)
+          ? (gmRes.rows[0].member_names as string[]).filter(Boolean)
+          : [];
+      }
+    }
+
     const orderResult = await client.query(
-      `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id)
-       VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6)
-       RETURNING id, user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, created_at, updated_at`,
+      `INSERT INTO orders (user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, delivery_city, delivery_address, group_share_code, group_mode, group_members)
+       VALUES ($1, $2, $3::jsonb, $4, 'PLACED', $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id, user_id, restaurant_id, items_snapshot, total_amount, status, eta_mins, confirmation_id, group_share_code, group_mode, group_members, created_at, updated_at`,
       [
         user.id,
         target.restaurant_id,
@@ -822,6 +876,11 @@ export async function placeOrder(
         target.subtotal,
         target.eta_mins,
         confirmationId,
+        user.city,
+        user.address,
+        groupShareCode,
+        groupMode,
+        groupMembers,
       ],
     );
 
@@ -843,6 +902,9 @@ export async function placeOrder(
       status: order.status as OrderStatus,
       eta_mins: Number(order.eta_mins),
       confirmation_id: order.confirmation_id as string,
+      group_share_code: (order.group_share_code as string | null) ?? undefined,
+      group_mode: (order.group_mode as string | null) ?? undefined,
+      group_members: Array.isArray(order.group_members) ? (order.group_members as string[]) : undefined,
       created_at: new Date(order.created_at as string).toISOString(),
       updated_at: new Date(order.updated_at as string).toISOString(),
     };
@@ -871,7 +933,7 @@ export async function getOrderById(user: UserProfile, orderId: string): Promise<
     items_snapshot: row.items_snapshot as CartItemDTO[],
     total_amount: Number(row.total_amount),
     status: row.status as OrderStatus,
-    eta_mins: Number(row.eta_mins),
+    eta_mins: Math.min(90, Number(row.eta_mins)),
     confirmation_id: row.confirmation_id as string,
     created_at: new Date(row.created_at as string).toISOString(),
     updated_at: new Date(row.updated_at as string).toISOString(),
@@ -882,7 +944,8 @@ export async function listOrdersForUser(user: UserProfile): Promise<OrderRecord[
   const { rows } = await pool.query(
     `SELECT o.id, o.user_id, o.restaurant_id, r.name AS restaurant_name,
             o.items_snapshot, o.total_amount, o.status, o.eta_mins,
-            o.confirmation_id, o.created_at, o.updated_at
+            o.confirmation_id, o.group_share_code, o.group_mode, o.group_members,
+            o.created_at, o.updated_at
      FROM orders o
      JOIN restaurants r ON r.id = o.restaurant_id
      WHERE o.user_id = $1
@@ -890,7 +953,7 @@ export async function listOrdersForUser(user: UserProfile): Promise<OrderRecord[
      LIMIT 50`,
     [user.id],
   );
-  return rows.map((row) => ({
+  const orders: OrderRecord[] = rows.map((row) => ({
     id: row.id as string,
     user_id: row.user_id as string,
     restaurant_id: row.restaurant_id as string,
@@ -898,11 +961,57 @@ export async function listOrdersForUser(user: UserProfile): Promise<OrderRecord[
     items_snapshot: row.items_snapshot as CartItemDTO[],
     total_amount: Number(row.total_amount),
     status: row.status as OrderStatus,
-    eta_mins: Number(row.eta_mins),
+    eta_mins: Math.min(90, Number(row.eta_mins)),
     confirmation_id: row.confirmation_id as string,
+    group_share_code: (row.group_share_code as string | null) ?? undefined,
+    group_mode: (row.group_mode as string | null) ?? undefined,
+    group_members: Array.isArray(row.group_members) ? (row.group_members as string[]) : undefined,
     created_at: new Date(row.created_at as string).toISOString(),
     updated_at: new Date(row.updated_at as string).toISOString(),
   }));
+
+  // Enrich group orders (confirmation_id starts with grp_<CODE>_) with mode & member names
+  const codes = Array.from(
+    new Set(
+      orders
+        .filter((o) => o.confirmation_id?.startsWith("grp_"))
+        .map((o) => o.confirmation_id.split("_")[1]?.toUpperCase() ?? "")
+        .filter(Boolean),
+    ),
+  );
+  if (codes.length > 0) {
+    try {
+      const grpMeta = await pool.query(
+        `SELECT g.share_code, g.mode, ARRAY_AGG(gm.display_name ORDER BY gm.joined_at ASC) AS member_names
+         FROM group_orders g
+         LEFT JOIN group_members gm ON gm.group_order_id = g.id
+         WHERE g.share_code = ANY($1::text[])
+         GROUP BY g.share_code, g.mode`,
+        [codes],
+      );
+      const byCode = new Map<string, { mode: string; members: string[] }>();
+      for (const r of grpMeta.rows) {
+        byCode.set(String(r.share_code).toUpperCase(), {
+          mode: String(r.mode) === "OPEN" ? "Multi" : "Single",
+          members: Array.isArray(r.member_names) ? r.member_names.filter(Boolean).map(String) : [],
+        });
+      }
+      for (const o of orders) {
+        if (o.group_share_code) continue;
+        if (!o.confirmation_id?.startsWith("grp_")) continue;
+        const code = o.confirmation_id.split("_")[1]?.toUpperCase() ?? "";
+        const meta = byCode.get(code);
+        if (code) {
+          o.group_share_code = code;
+          o.group_mode = meta?.mode ?? "Group";
+          o.group_members = meta?.members ?? [];
+        }
+      }
+    } catch {
+      // non-fatal enrichment failure
+    }
+  }
+  return orders;
 }
 
 export async function cancelOrder(user: UserProfile, orderId: string): Promise<OrderRecord> {

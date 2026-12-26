@@ -17,7 +17,7 @@ const EnvSchema = z.object({
     .default("http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001"),
   CONFIRMATION_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   RECONFIRM_THRESHOLD_INR: z.coerce.number().int().positive().default(2000),
-  SSE_STEP_INTERVAL_MS: z.coerce.number().int().min(200).max(60000).default(15000),
+  SSE_STEP_INTERVAL_MS: z.coerce.number().int().min(200).max(60000).default(5000),
   DATA_DIR: z.string().default("./data"),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
@@ -38,9 +38,9 @@ export const env = {
   ...parsed.data,
   CONFIRMATION_HMAC_SECRET: parsed.data.CONFIRMATION_HMAC_SECRET ?? parsed.data.JWT_SECRET,
   corsOrigins: parsed.data.CORS_ORIGINS.split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean),
   mcpAllowedOrigins: parsed.data.MCP_ALLOWED_ORIGINS.split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean),
 };

@@ -33,7 +33,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new Error(
+      BASE
+        ? `Cannot reach backend server at ${BASE}. Make sure the backend is running and CORS_ORIGINS allows this site.`
+        : "Cannot reach the backend API server. Make sure the backend is running on port 3001 (or set VITE_API_BASE_URL when deployed).",
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.message || data.error || `Request failed (${res.status})`);
@@ -58,6 +67,30 @@ export const api = {
   me: () => request<{ user: UserProfile }>("/api/auth/me"),
 
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  requestPasswordReset: (email: string) =>
+    request<{ ok: boolean; token?: string; expires_in_seconds: number; message: string }>(
+      "/api/auth/forgot-password/request",
+      {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      },
+    ),
+
+  resetPasswordWithToken: (token: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/forgot-password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, newPassword }),
+    }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  deleteAccount: () =>
+    request<{ ok: boolean; message: string }>("/api/auth/account", { method: "DELETE" }),
 
   updateProfile: (payload: {
     name?: string;
@@ -141,6 +174,12 @@ export const api = {
       method: "POST",
     }),
 
+  switchGroupRestaurant: (shareCode: string, payload: { restaurantId: string; keepExisting: boolean }) =>
+    request<{ group: GroupOrder }>(`/api/groups/${encodeURIComponent(shareCode)}/restaurant`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
   async streamAgentChat(
     message: string,
     history: Array<{ role: "user" | "assistant"; content: string }>,
@@ -168,6 +207,7 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let sawTerminal = false;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -189,12 +229,21 @@ export const api = {
           const parsed = JSON.parse(dataLine);
           if (event === "trace") handlers.onTrace(parsed);
           else if (event === "text") handlers.onText(parsed.chunk ?? "");
-          else if (event === "done") handlers.onDone(parsed);
-          else if (event === "error") handlers.onError(parsed.message ?? "Error");
+          else if (event === "done") {
+            sawTerminal = true;
+            handlers.onDone(parsed);
+          } else if (event === "error") {
+            sawTerminal = true;
+            handlers.onError(parsed.message ?? "Error");
+          }
         } catch {
           // ignore heartbeat
         }
       }
+    }
+
+    if (!sawTerminal) {
+      handlers.onError("Connection closed before Genie finished replying.");
     }
   },
 

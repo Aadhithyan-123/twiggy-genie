@@ -21,8 +21,8 @@ CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 MCP_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001
 CONFIRMATION_TTL_SECONDS=300
 RECONFIRM_THRESHOLD_INR=2000
-SSE_STEP_INTERVAL_MS=15000
-DATA_DIR=./data
+SSE_STEP_INTERVAL_MS=5000
+DATA_DIR=../data
 GEMINI_API_KEY=${GEMINI_API_KEY:-}
 GEMINI_MODEL=gemini-3.5-flash-lite
 ENABLE_LIVE_WEATHER=true
@@ -59,6 +59,11 @@ if command -v psql >/dev/null 2>&1; then
   fi
 fi
 
+if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+  echo "WARNING: GEMINI_API_KEY is empty in backend/.env — Genie will run offline regex fallback instead of live Gemini AI."
+else
+  echo "GEMINI_API_KEY loaded — Genie will use live Gemini (${GEMINI_MODEL:-gemini-3.5-flash-lite})."
+fi
 echo "Starting Backend (:3001) and Frontend (:5173)..."
 (cd "$BACKEND_DIR" && npm run dev) &
 BACK_PID=$!

@@ -15,9 +15,26 @@ import { DomainError } from "./services/commerce.js";
 
 const app = express();
 
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
 app.use(
   cors({
-    origin: env.corsOrigins,
+    origin: (origin, cb) => {
+      if (!origin) {
+        cb(null, true);
+        return;
+      }
+      const normalized = origin.replace(/\/+$/, "");
+      if (env.corsOrigins.includes(normalized)) {
+        cb(null, true);
+        return;
+      }
+      if (env.NODE_ENV !== "production" && LOCAL_ORIGIN_RE.test(normalized)) {
+        cb(null, true);
+        return;
+      }
+      cb(new DomainError(403, "FORBIDDEN_ORIGIN", `Origin ${origin} not allowed by CORS`));
+    },
     credentials: true,
   }),
 );

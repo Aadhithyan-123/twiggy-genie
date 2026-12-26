@@ -8,6 +8,7 @@ import {
   joinGroupOrder,
   placeAllGroupOrders,
   setGroupItem,
+  switchGroupRestaurant,
 } from "../services/groups.js";
 
 const CreateGroupSchema = z.object({
@@ -20,6 +21,11 @@ const JoinGroupSchema = z.object({
   displayName: z.string().min(1).max(60),
   diet: z.enum(["veg", "jain", "eggetarian", "nonveg"]),
   allergens: z.array(z.string()).default([]),
+});
+
+const SwitchRestaurantSchema = z.object({
+  restaurantId: z.string().min(1),
+  keepExisting: z.boolean().optional().default(true),
 });
 
 const GroupItemSchema = z.object({
@@ -108,6 +114,21 @@ groupsRouter.post("/groups/:shareCode/place-all", requireAuth, async (req: Authe
   try {
     const result = await placeAllGroupOrders(String(req.params.shareCode), req.user!);
     res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+groupsRouter.patch("/groups/:shareCode/restaurant", requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const body = SwitchRestaurantSchema.parse(req.body ?? {});
+    const group = await switchGroupRestaurant(
+      String(req.params.shareCode),
+      req.user!,
+      body.restaurantId,
+      body.keepExisting,
+    );
+    res.json({ group });
   } catch (err) {
     next(err);
   }

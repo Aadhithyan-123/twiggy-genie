@@ -9,3 +9,4 @@ eval/.env
 eval/results/
 *.log
 .DS_Store
+eval/results.json

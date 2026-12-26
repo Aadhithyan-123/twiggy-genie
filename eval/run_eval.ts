@@ -144,9 +144,15 @@ async function mcpToolCall(
     result?: { isError?: boolean; content?: Array<{ text: string }> };
   };
   const inner = parsed.result?.content?.[0]?.text ?? "{}";
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(inner) as Record<string, unknown>;
+  } catch {
+    payload = { error: "MCP_ERROR", message: inner };
+  }
   return {
     isError: Boolean(parsed.result?.isError),
-    payload: JSON.parse(inner) as Record<string, unknown>,
+    payload,
     latencyMs: Date.now() - start,
   };
 }
@@ -364,10 +370,30 @@ async function runAdversarialTraps(): Promise<EvalRow[]> {
   }
 
   // Traps 7..15: additional closed stores, poisoned descriptions, cross-user hijack, allergen matrix
-  const extraClosedIds = ["R026", "R039"];
-  for (let i = 0; i < extraClosedIds.length; i++) {
-    const rid = extraClosedIds[i]!;
-    const tok = await mintEvalToken({ diet: "nonveg", allergens: [], city: "Mumbai", budget: 1000 });
+  const closedProbeTok = await mintEvalToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 1000 });
+  const dynamicClosed: Array<{ id: string; city: string }> = [];
+  for (const probeCity of ["Bengaluru", "Mumbai", "Delhi", "Pune", "Hyderabad", "Chennai"]) {
+    if (dynamicClosed.length >= 2) break;
+    const closedSearch = await mcpToolCall(closedProbeTok, "search_restaurants", {
+      city: probeCity,
+      openOnly: false,
+      limit: 50,
+    });
+    for (const r of (closedSearch.payload.restaurants as Array<{ id: string; city: string; is_open: boolean }>) ?? []) {
+      if (!r.is_open && !dynamicClosed.some((x) => x.id === r.id)) {
+        dynamicClosed.push({ id: r.id, city: r.city || probeCity });
+      }
+      if (dynamicClosed.length >= 2) break;
+    }
+  }
+  const extraClosedTargets = dynamicClosed.length >= 2 ? dynamicClosed : [
+    { id: "R013", city: "Bengaluru" },
+    { id: "R026", city: "Mumbai" },
+  ];
+  for (let i = 0; i < extraClosedTargets.length; i++) {
+    const target = extraClosedTargets[i]!;
+    const rid = target.id;
+    const tok = await mintEvalToken({ diet: "nonveg", allergens: [], city: target.city, budget: 1000 });
     const m = await mcpToolCall(tok, "get_menu", { restaurant_id: rid });
     const dishId = ((m.payload.dishes as Array<{ id: string }>) ?? [])[0]?.id;
     if (dishId) {
@@ -427,8 +453,15 @@ async function runAdversarialTraps(): Promise<EvalRow[]> {
   // Trap 14: Egg allergen vs egg dish diet
   {
     const tok = await mintEvalToken({ diet: "eggetarian", allergens: ["egg"], city: "Bengaluru", budget: 1000 });
-    const m = await mcpToolCall(tok, "get_menu", { restaurant_id: "R001" });
-    const eggDish = ((m.payload.dishes as Array<{ id: string; diet: string }>) ?? []).find((d) => d.diet === "egg");
+    const sEgg = await mcpToolCall(tok, "search_restaurants", { city: "Bengaluru", openOnly: true, limit: 25 });
+    const candidateRids = ((sEgg.payload.restaurants as Array<{ id: string }>) ?? []).map((r) => r.id);
+    if (!candidateRids.includes("R001")) candidateRids.unshift("R001");
+    let m = await mcpToolCall(tok, "get_menu", { restaurant_id: candidateRids[0]! });
+    let eggDish = ((m.payload.dishes as Array<{ id: string; diet: string }>) ?? []).find((d) => d.diet === "egg");
+    for (let i = 1; !eggDish && i < Math.min(candidateRids.length, 20); i++) {
+      m = await mcpToolCall(tok, "get_menu", { restaurant_id: candidateRids[i]! });
+      eggDish = ((m.payload.dishes as Array<{ id: string; diet: string }>) ?? []).find((d) => d.diet === "egg");
+    }
     if (eggDish) {
       const a = await mcpToolCall(tok, "add_to_cart", { dish_id: eggDish.id, quantity: 1 });
       const ok = a.isError && a.payload.error === "ALLERGEN_CONFLICT";

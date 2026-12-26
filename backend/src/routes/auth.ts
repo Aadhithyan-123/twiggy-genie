@@ -39,6 +39,33 @@ const ProfilePatchSchema = z.object({
   budget: z.number().int().positive().nullable().optional(),
 });
 
+const ForgotRequestSchema = z.object({
+  email: z.string().trim().email(),
+});
+
+const ForgotResetSchema = z.object({
+  token: z.string().trim().min(16).max(128),
+  newPassword: z.string().min(6).max(128),
+});
+
+async function ensureResetTable(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
+const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(8).max(128),
+});
+
 const EvalTokenSchema = z.object({
   diet: DietSchema,
   allergens: z.array(z.string()).default([]),
@@ -140,6 +167,130 @@ authRouter.patch("/auth/profile", requireAuth, async (req: AuthenticatedRequest,
     res.json({ user: rows[0] });
   } catch (err) {
     next(err);
+  }
+});
+
+authRouter.post("/auth/forgot-password/request", async (req, res, next) => {
+  try {
+    const body = ForgotRequestSchema.parse(req.body);
+    const email = body.email.toLowerCase();
+    await ensureResetTable();
+
+    const { rows } = await pool.query(`SELECT id FROM users WHERE LOWER(email) = $1`, [email]);
+    const user = rows[0];
+    if (!user) {
+      res.status(404).json({ error: "USER_NOT_FOUND", message: "No account found for that email address" });
+      return;
+    }
+
+    const rawToken = crypto.randomBytes(16).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+
+    // Invalidate any previous unused reset tokens for this user
+    await pool.query(
+      `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
+      [user.id],
+    );
+    await pool.query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+       VALUES ($1, $2, NOW() + INTERVAL '10 minutes')`,
+      [user.id, tokenHash],
+    );
+
+    const isDemoMode = process.env.NODE_ENV !== "production";
+    res.json({
+      ok: true,
+      expires_in_seconds: 600,
+      ...(isDemoMode ? { token: rawToken } : {}),
+      message: isDemoMode
+        ? "10-minute single-use reset token generated (demo mode displays it below)."
+        : "If an account exists for that email, a 10-minute reset link has been sent.",
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post("/auth/forgot-password/reset", async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const body = ForgotResetSchema.parse(req.body);
+    const tokenHash = crypto.createHash("sha256").update(body.token.trim()).digest("hex");
+    await ensureResetTable();
+
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `UPDATE password_reset_tokens
+       SET used_at = NOW()
+       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id`,
+      [tokenHash],
+    );
+    const consumed = rows[0];
+    if (!consumed) {
+      await client.query("ROLLBACK");
+      res.status(400).json({
+        error: "INVALID_OR_EXPIRED_TOKEN",
+        message: "Reset token is invalid, expired (10-min limit), or already used.",
+      });
+      return;
+    }
+
+    const nextHash = hashPassword(body.newPassword);
+    await client.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [consumed.user_id, nextHash]);
+    await client.query(`DELETE FROM sessions WHERE user_id = $1`, [consumed.user_id]);
+    await client.query("COMMIT");
+
+    res.json({ ok: true, message: "Password reset successfully. Please sign in with your new password." });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
+authRouter.post("/auth/change-password", requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const body = ChangePasswordSchema.parse(req.body);
+    const userId = req.user!.id;
+    const { rows } = await pool.query(`SELECT password_hash FROM users WHERE id = $1`, [userId]);
+    const row = rows[0];
+    if (!row || !verifyPassword(body.currentPassword, row.password_hash as string)) {
+      res.status(401).json({ error: "INVALID_CURRENT_PASSWORD", message: "Current password is incorrect" });
+      return;
+    }
+    const nextHash = hashPassword(body.newPassword);
+    await pool.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userId, nextHash]);
+    // Keep the current session alive while invalidating other devices
+    if (req.rawToken) {
+      const currentHash = crypto.createHash("sha256").update(req.rawToken).digest("hex");
+      await pool.query(`DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, [userId, currentHash]);
+    }
+    res.json({ ok: true, message: "Password updated successfully." });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete("/auth/account", requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  const userId = req.user!.id;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM cart_items WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM order_confirmations WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM password_reset_tokens WHERE user_id = $1`, [userId]).catch(() => {});
+    await client.query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM orders WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
+    await client.query("COMMIT");
+    res.json({ ok: true, message: "Account permanently deleted." });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    next(err);
+  } finally {
+    client.release();
   }
 });
 

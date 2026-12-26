@@ -35,24 +35,56 @@ if (-not (Test-Path $EnvFile)) {
     $SecurePw = Read-Host "Enter your PostgreSQL password for user 'postgres'" -AsSecureString
     $PgPassword = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecurePw))
     $EncodedPw = [uri]::EscapeDataString($PgPassword)
-    $ConfirmSecret = -join ((1..48) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
-    $TokenPepper = -join ((1..48) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+    $JwtSecret = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+    $ConfirmSecret = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
     @"
 PORT=3001
 NODE_ENV=development
 DATABASE_URL=postgresql://postgres:${EncodedPw}@localhost:5432/${DbName}
-DATASET_DIR=../data
-ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-CONFIRM_SECRET=${ConfirmSecret}
-TOKEN_PEPPER=${TokenPepper}
+DATA_DIR=../data
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+MCP_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001
+JWT_SECRET=${JwtSecret}
+CONFIRMATION_HMAC_SECRET=${ConfirmSecret}
+JWT_EXPIRES_IN_SECONDS=604800
+CONFIRMATION_TTL_SECONDS=300
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=
+ENABLE_LIVE_WEATHER=true
 OPENWEATHER_API_KEY=
-SSE_STEP_INTERVAL_MS=15000
+SSE_STEP_INTERVAL_MS=5000
 RECONFIRM_THRESHOLD_INR=2000
 "@ | Set-Content -Path $EnvFile -Encoding UTF8
     Write-Host "==> Created backend\.env with random secrets. Add GEMINI_API_KEY & OPENWEATHER_API_KEY if needed." -ForegroundColor Green
 } else {
+    $envText = Get-Content $EnvFile -Raw
+    $changed = $false
+    if ($envText -notmatch "(?m)^JWT_SECRET=.{32,}") {
+        $JwtSecret = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+        $envText = $envText.TrimEnd() + "`nJWT_SECRET=${JwtSecret}`n"
+        $changed = $true
+    }
+    if ($envText -notmatch "(?m)^CONFIRMATION_HMAC_SECRET=.{32,}") {
+        $ConfirmSecret = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Max 16) })
+        $envText = $envText.TrimEnd() + "`nCONFIRMATION_HMAC_SECRET=${ConfirmSecret}`n"
+        $changed = $true
+    }
+    if ($envText -notmatch "(?m)^CORS_ORIGINS=") {
+        $envText = $envText.TrimEnd() + "`nCORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`n"
+        $changed = $true
+    }
+    if ($envText -notmatch "(?m)^MCP_ALLOWED_ORIGINS=") {
+        $envText = $envText.TrimEnd() + "`nMCP_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001`n"
+        $changed = $true
+    }
+    if ($envText -match "(?m)^DATASET_DIR=") {
+        $envText = $envText -replace "(?m)^DATASET_DIR=", "DATA_DIR="
+        $changed = $true
+    }
+    if ($changed) {
+        Set-Content -Path $EnvFile -Value $envText -Encoding UTF8
+        Write-Host "==> Upgraded backend\.env with required JWT_SECRET & CORS_ORIGINS keys." -ForegroundColor Green
+    }
     $dbLine = Get-Content $EnvFile | Where-Object { $_ -match "^DATABASE_URL=" } | Select-Object -First 1
     if ($dbLine -match "postgresql://[^:]+:([^@]+)@") {
         $PgPassword = [uri]::UnescapeDataString($Matches[1])
@@ -109,6 +141,12 @@ Pop-Location
 Write-Host "==> Cleaning up any previous Twiggy Genie servers..." -ForegroundColor Yellow
 Stop-Process -Name node -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
+$gemLine = Get-Content $EnvFile | Where-Object { $_ -match "^GEMINI_API_KEY=.+" } | Select-Object -First 1
+if (-not $gemLine) {
+    Write-Host "WARNING: GEMINI_API_KEY is empty in backend\.env — Genie will use offline fallback instead of live Gemini AI." -ForegroundColor Yellow
+} else {
+    Write-Host "==> GEMINI_API_KEY loaded — Genie will use live Gemini AI." -ForegroundColor Green
+}
 Write-Host "==> Starting Backend (http://localhost:3001) and Frontend (http://localhost:5173)..." -ForegroundColor Green
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$BackendDir'; npm run dev"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$FrontendDir'; npm run dev"

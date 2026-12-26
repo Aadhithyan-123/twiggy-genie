@@ -137,6 +137,7 @@ async function run() {
     group: { strictest_diet: string; union_allergens: string[] };
   }>(`/api/groups/${shareCode}/join`, {
     method: "POST",
+    token: tokenA,
     body: { displayName: "Meera", diet: "jain", allergens: ["peanut", "dairy"] },
   });
   assert.equal(joinRes.status, 200);

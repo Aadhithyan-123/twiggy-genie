@@ -41,7 +41,9 @@ export function GroupOrderView({
   const [busy, setBusy] = useState(false);
   const [dishBusyId, setDishBusyId] = useState<string | null>(null);
   const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
-  const [placeAllConfirmOpen, setPlaceAllConfirmOpen] = useState(false);
+  const [suggestedRest, setSuggestedRest] = useState("");
+  const [suggestedList, setSuggestedList] = useState<string[]>([]);
+  const [pendingRestSwitch, setPendingRestSwitch] = useState<string | null>(null);
 
   const targetCity = group?.city ?? user.city;
   useEffect(() => {
@@ -126,15 +128,28 @@ export function GroupOrderView({
     }
   };
 
-  const handleSwitchBrowseRestaurant = async (nextId: string) => {
+  const handleSwitchBrowseRestaurant = async (nextId: string, persistForHost = false, keepExisting = true) => {
     const clean = nextId.trim().toUpperCase();
     setBrowseRestaurantId(clean);
     if (!group || !clean) return;
     try {
-      const res = await api.getGroup(group.share_code, clean);
-      setGroup(res.group);
+      if (persistForHost && group.is_host) {
+        const res = await api.switchGroupRestaurant(group.share_code, {
+          restaurantId: clean,
+          keepExisting,
+        });
+        setGroup(res.group);
+        onSuccess(
+          keepExisting && group.items.length > 0 && res.group.mode === "OPEN"
+            ? "Switched restaurant — kept existing items (now Multi-Restaurant so everyone can order from both)."
+            : `Restaurant updated to ${res.group.restaurant_name ?? clean}.`,
+        );
+      } else {
+        const res = await api.getGroup(group.share_code, clean);
+        setGroup(res.group);
+      }
     } catch (err) {
-      onError(err instanceof Error ? err.message : `Could not load restaurant ${clean}`);
+      onError(err instanceof Error ? err.message : `Could not switch to restaurant ${clean}`);
     }
   };
 
@@ -268,29 +283,14 @@ export function GroupOrderView({
                 Multi-Restaurant (Open)
               </button>
             </div>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <select
-                value={restaurantId}
-                onChange={(e) => setRestaurantId(e.target.value)}
-                className="min-w-0 flex-1 rounded border border-[#E8E6E1] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141413]"
-              >
-                {openRestaurants.length === 0 ? (
-                  <option value="">Loading open restaurants...</option>
-                ) : (
-                  openRestaurants.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} ({r.cuisine} · {r.eta_mins}m)
-                    </option>
-                  ))
-                )}
-              </select>
+            <div className="mt-3">
               <button
                 type="button"
-                disabled={busy || !restaurantId}
+                disabled={busy}
                 onClick={() => void handleCreate()}
-                className="shrink-0 rounded bg-[#D94E1F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C2441A] disabled:opacity-50"
+                className="w-full rounded bg-[#D94E1F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C2441A] disabled:opacity-50"
               >
-                Create Link
+                Create Group Link
               </button>
             </div>
           </div>
@@ -491,6 +491,44 @@ export function GroupOrderView({
               </form>
             )}
 
+            {/* Suggest a Restaurant */}
+            {group.status === "OPEN" && (
+              <div className="space-y-2 rounded-lg border border-[#E8E6E1] bg-[#FAFAF8] p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={suggestedRest}
+                    onChange={(e) => setSuggestedRest(e.target.value)}
+                    placeholder="Suggest a restaurant for the group..."
+                    className="min-w-[200px] flex-1 rounded border border-[#E8E6E1] bg-white px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = suggestedRest.trim();
+                      if (!val) return;
+                      setSuggestedList((prev) => (prev.includes(val) ? prev : [...prev, val]));
+                      setSuggestedRest("");
+                    }}
+                    className="rounded bg-[#141413] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D94E1F]"
+                  >
+                    Suggest
+                  </button>
+                </div>
+                {suggestedList.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggestedList.map((s) => (
+                      <span
+                        key={s}
+                        className="rounded-full border border-[#E8E6E1] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#141413]"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Tagged Group Bag grouped by restaurant */}
             <div className="rounded-lg border border-[#E8E6E1] bg-[#FAFAF8] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E6E1] pb-2.5">
@@ -541,22 +579,14 @@ export function GroupOrderView({
               )}
 
               {group.is_host && group.status === "OPEN" && group.items.length > 0 && (
-                <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                <div className="mt-4">
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => setCheckoutConfirmOpen(true)}
-                    className="rounded-md border border-[#141413] bg-white px-4 py-2.5 text-xs font-semibold text-[#141413] transition-colors hover:bg-[#141413] hover:text-white disabled:opacity-50"
+                    className="w-full rounded-md bg-[#D94E1F] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#C2441A] disabled:opacity-50"
                   >
-                    Move Group Bag to Cart &amp; Checkout
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setPlaceAllConfirmOpen(true)}
-                    className="rounded-md bg-[#D94E1F] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#C2441A] disabled:opacity-50"
-                  >
-                    Order All Restaurants (₹{group.total_amount})
+                    Move Group Bag to Host Cart (₹{group.total_amount})
                   </button>
                 </div>
               )}
@@ -596,13 +626,22 @@ export function GroupOrderView({
                     <strong className="text-[#141413]">
                       {group.restaurant_name ?? group.restaurant_id}
                     </strong>
-                    {group.items.length > 0 ? " (locked after first dish)" : ""}
+                    
                   </span>
-                  {group.is_host && group.items.length === 0 && openRestaurants.length > 0 && (
+                  {openRestaurants.length > 0 && (
                     <select
                       value={browseRestaurantId}
-                      onChange={(e) => void handleSwitchBrowseRestaurant(e.target.value)}
-                      className="rounded border border-[#E8E6E1] bg-white px-2.5 py-1 text-xs text-[#141413]"
+                      disabled={!group.is_host}
+                      title={!group.is_host ? "Only the host can change the restaurant" : "Host can change restaurant"}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (group.items.length > 0 && next !== (group.restaurant_id ?? browseRestaurantId)) {
+                          setPendingRestSwitch(next);
+                        } else {
+                          void handleSwitchBrowseRestaurant(next, true, true);
+                        }
+                      }}
+                      className="rounded border border-[#E8E6E1] bg-white px-2.5 py-1 text-xs text-[#141413] disabled:cursor-not-allowed disabled:bg-[#F3F2EE] disabled:text-[#78716C]"
                     >
                       {openRestaurants.map((r) => (
                         <option key={r.id} value={r.id}>
@@ -703,17 +742,49 @@ export function GroupOrderView({
         onCancel={() => setCheckoutConfirmOpen(false)}
       />
 
-      <ConfirmDialog
-        open={placeAllConfirmOpen}
-        title="Order from all restaurants now?"
-        message={`This will atomically create ${restaurantBags.length} separate live-tracked order(s) totaling ₹${group?.total_amount ?? 0} for group ${group?.share_code ?? ""}.`}
-        confirmLabel="Order All Restaurants"
-        cancelLabel="Keep editing"
-        tone="warning"
-        busy={busy}
-        onConfirm={() => void handlePlaceAll()}
-        onCancel={() => setPlaceAllConfirmOpen(false)}
-      />
+      {pendingRestSwitch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E8E6E1] bg-white p-5 shadow-2xl">
+            <h3 className="text-sm font-bold text-[#141413]">Change group restaurant?</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5C5A55]">
+              There are already items in the group bag from{" "}
+              <strong className="text-[#141413]">{group?.restaurant_name ?? "the current restaurant"}</strong>.
+              Would you like to keep the existing items or clear them when switching?
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingRestSwitch(null)}
+                className="rounded-md border border-[#E8E6E1] bg-white px-3 py-1.5 text-xs font-medium text-[#5C5A55] hover:text-[#141413]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = pendingRestSwitch;
+                  setPendingRestSwitch(null);
+                  void handleSwitchBrowseRestaurant(next, true, true);
+                }}
+                className="rounded-md bg-[#1E6F50] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#17573E]"
+              >
+                Keep Existing &amp; Switch
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = pendingRestSwitch;
+                  setPendingRestSwitch(null);
+                  void handleSwitchBrowseRestaurant(next, true, false);
+                }}
+                className="rounded-md bg-[#B91C1C] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#991B1B]"
+              >
+                Remove Existing &amp; Switch
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

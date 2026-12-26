@@ -303,11 +303,11 @@ export async function checkoutGroupToHostCart(
 
     for (const row of itemsRes.rows) {
       await client.query(
-        `INSERT INTO cart_items (user_id, dish_id, quantity, updated_at)
-         VALUES ($1, $2, $3, NOW())
+        `INSERT INTO cart_items (user_id, dish_id, quantity, group_share_code, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
          ON CONFLICT (user_id, dish_id)
-         DO UPDATE SET quantity = LEAST(50, cart_items.quantity + EXCLUDED.quantity), updated_at = NOW()`,
-        [host.id, row.dish_id, Math.min(50, Number(row.total_qty))],
+         DO UPDATE SET quantity = LEAST(50, cart_items.quantity + EXCLUDED.quantity), group_share_code = EXCLUDED.group_share_code, updated_at = NOW()`,
+        [host.id, row.dish_id, Math.min(50, Number(row.total_qty)), code],
       );
     }
 
@@ -589,7 +589,7 @@ async function buildGroupDTO(
   };
 
   const targetMenuRest =
-    (mode === "OPEN" ? menuRestaurantId?.trim().toUpperCase() : undefined) ||
+    menuRestaurantId?.trim().toUpperCase() ||
     (group.restaurant_id as string | null) ||
     undefined;
 
@@ -619,6 +619,69 @@ async function buildGroupDTO(
   }
 
   return dto;
+}
+
+
+export async function switchGroupRestaurant(
+  shareCode: string,
+  host: UserProfile,
+  restaurantId: string,
+  keepExisting = true,
+): Promise<GroupOrderDTO> {
+  const code = shareCode.trim().toUpperCase();
+  const targetRestId = restaurantId.trim().toUpperCase();
+
+  await withTransaction(async (client) => {
+    const groupRes = await client.query(
+      `SELECT id, host_user_id, status, mode, restaurant_id FROM group_orders WHERE share_code = $1 FOR UPDATE`,
+      [code],
+    );
+    const group = groupRes.rows[0];
+    if (!group) {
+      throw new DomainError(404, "GROUP_NOT_FOUND", `Group ${code} not found`);
+    }
+    if (group.host_user_id !== host.id) {
+      throw new DomainError(403, "HOST_ONLY", "Only the group host can change the restaurant.");
+    }
+    if (group.status !== "OPEN") {
+      throw new DomainError(409, "GROUP_CLOSED", `Group ${code} is no longer open for editing.`);
+    }
+
+    const restRes = await client.query(
+      `SELECT id, name, is_open FROM restaurants WHERE id = $1`,
+      [targetRestId],
+    );
+    const rest = restRes.rows[0];
+    if (!rest) {
+      throw new DomainError(404, "RESTAURANT_NOT_FOUND", `Restaurant ${targetRestId} not found`);
+    }
+    if (!rest.is_open) {
+      throw new DomainError(409, "RESTAURANT_CLOSED", `${rest.name} is currently closed`);
+    }
+
+    const countRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM group_items WHERE group_order_id = $1`,
+      [group.id],
+    );
+    const hasItems = Number(countRes.rows[0]?.cnt ?? 0) > 0;
+
+    if (!keepExisting && hasItems) {
+      await client.query(`DELETE FROM group_items WHERE group_order_id = $1`, [group.id]);
+    }
+
+    // If keeping existing items from a previous restaurant while switching, unlock to OPEN so both work seamlessly
+    const nextMode: GroupMode =
+      keepExisting && hasItems && group.restaurant_id && group.restaurant_id !== targetRestId
+        ? "OPEN"
+        : (group.mode === "OPEN" ? "OPEN" : "LOCKED");
+
+    await client.query(
+      `UPDATE group_orders SET restaurant_id = $1, mode = $2, updated_at = NOW() WHERE id = $3`,
+      [targetRestId, nextMode, group.id],
+    );
+  });
+
+  return buildGroupDTO(pool, code, host.id, targetRestId);
 }
 
 export async function getGroupOrder(

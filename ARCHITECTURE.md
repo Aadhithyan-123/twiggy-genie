@@ -25,6 +25,8 @@ erDiagram
   users ||--o{ cart_items : owns
   users ||--o{ confirmations : creates
   users ||--o{ orders : places
+  users ||--o{ sessions : authenticates
+  users ||--o{ password_reset_tokens : resets
   users ||--o{ group_orders : hosts
 
   restaurants ||--o{ dishes : serves
@@ -65,6 +67,20 @@ erDiagram
     int total_amount
     boolean requires_reconfirm
     boolean reconfirmed
+    timestamptz expires_at
+    timestamptz used_at
+  }
+  sessions {
+    uuid id PK
+    uuid user_id FK
+    text token_hash UK
+    timestamptz expires_at
+    timestamptz revoked_at
+  }
+  password_reset_tokens {
+    uuid id PK
+    uuid user_id FK
+    text token_hash UK
     timestamptz expires_at
     timestamptz used_at
   }

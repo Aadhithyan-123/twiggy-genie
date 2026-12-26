@@ -86,6 +86,9 @@ export interface Cart {
 
 export interface OrderPreview {
   confirmation_id: string;
+  group_share_code?: string;
+  group_mode?: string;
+  group_members?: string[];
   cart_hash: string;
   restaurant_id: string;
   restaurant_name: string;

@@ -98,7 +98,7 @@ contextRouter.get("/context/suggestions", requireAuth, async (req: Authenticated
       suggestions.push(`Top-rated ${user.diet} dinner in ${user.city}`);
     }
 
-    const memory = await getPreferenceMemory(user.id);
+    const memory = await getPreferenceMemory(user.id, user.city);
     if (memory.usualSuggestion) {
       suggestions.push(memory.usualSuggestion);
     }
