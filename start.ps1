@@ -5,7 +5,7 @@ $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BackendDir = Join-Path $RootDir "backend"
 $FrontendDir = Join-Path $RootDir "frontend"
 $DataDir = Join-Path $RootDir "data"
-$DbName = "twiggy_genie_aadhithyan"
+$DbName = "twiggy_genie"
 
 Write-Host "==> Twiggy Genie Windows One-Command Launcher" -ForegroundColor Cyan
 

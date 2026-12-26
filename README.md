@@ -19,7 +19,7 @@ Place `restaurants.json`, `dishes.json`, and `intents.json` from `twiggy_genie_v
 cd ~/Downloads/twiggy-genie
 GEMINI_API_KEY="YOUR_GEMINI_API_KEY" ./start.sh
 ```
-`start.sh` creates the dedicated `twiggy_genie_aadhithyan` PostgreSQL database if missing, generates random `JWT_SECRET` and `CONFIRMATION_HMAC_SECRET` values, applies `backend/db/schema.sql`, seeds the dataset when `data/*.json` are present, and starts both backend (`:3001`) and frontend (`:5173`).
+`start.sh` creates the dedicated `twiggy_genie` PostgreSQL database if missing, generates random `JWT_SECRET` and `CONFIRMATION_HMAC_SECRET` values, applies `backend/db/schema.sql`, seeds the dataset when `data/*.json` are present, and starts both backend (`:3001`) and frontend (`:5173`).
 
 ### 3. Manual Setup
 - **Backend (API + `/mcp`):** Copy `.env.example` to `backend/.env`, fill `DATABASE_URL`, `JWT_SECRET`, `CONFIRMATION_HMAC_SECRET`, and `GEMINI_API_KEY`, then run `npm install`, `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql`, `npm run db:seed`, and `npm run dev` inside `backend/`.

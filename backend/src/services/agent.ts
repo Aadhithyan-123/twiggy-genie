@@ -1088,7 +1088,10 @@ async function runOfflineFallback(
 
 
   if (isOrderStatusOrHistoryIntent(lowerRaw)) {
-    return replyWithLiveOrderStatus(user, rawMessage, recordTrace);
+    return replyWithLiveOrderStatus(user, rawMessage, (t) => {
+      traces.push(t);
+      emit({ type: "trace", data: t as unknown as Record<string, unknown> });
+    });
   }
 
   const isCityWideQuery =
@@ -1575,7 +1578,7 @@ async function generateContentWithRetry(
   let lastErr: unknown = new Error("No Gemini models configured.");
 
   for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
-    const model = models[mIdx];
+    const model = models[mIdx]!;
     const maxAttempts = mIdx === 0 ? 2 : 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {

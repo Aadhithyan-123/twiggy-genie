@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 ENV_FILE="$BACKEND_DIR/.env"
-DEFAULT_DB="twiggy_genie_aadhithyan"
+DEFAULT_DB="twiggy_genie"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   JWT_GEN="$(openssl rand -hex 32)"

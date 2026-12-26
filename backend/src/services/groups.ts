@@ -5,7 +5,7 @@ import {
   getCart,
   getRestaurantMenu,
   type CartDTO,
-  type OrderDTO,
+  type OrderRecord,
   type UserProfile,
 } from "./commerce.js";
 import {
@@ -53,7 +53,7 @@ export interface GroupRestaurantBagDTO {
   items: GroupItemDTO[];
 }
 
-export interface GroupOrderDTO {
+export interface GroupOrderRecord {
   id: string;
   share_code: string;
   city: string;
@@ -85,7 +85,7 @@ export async function createGroupOrder(
   city?: string,
   restaurantId?: string,
   mode: GroupMode = "LOCKED",
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   const shareCode = crypto.randomBytes(4).toString("hex").toUpperCase();
   const groupCity = city?.trim() || host.city;
   const cleanMode: GroupMode = mode === "OPEN" ? "OPEN" : "LOCKED";
@@ -117,7 +117,7 @@ export async function joinGroupOrder(
   diet: UserDiet,
   allergens: string[],
   userId?: string,
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   const code = shareCode.trim().toUpperCase();
   const cleanName = displayName.trim();
   if (!cleanName) {
@@ -155,7 +155,7 @@ export async function setGroupItem(
   dishId: string,
   quantity: number,
   viewerUserId?: string,
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   const code = shareCode.trim().toUpperCase();
   const cleanDishId = dishId.trim().toUpperCase();
   const qty = Math.round(quantity);
@@ -267,7 +267,7 @@ export async function setGroupItem(
 export async function checkoutGroupToHostCart(
   shareCode: string,
   host: UserProfile,
-): Promise<{ group: GroupOrderDTO; cart: CartDTO }> {
+): Promise<{ group: GroupOrderRecord; cart: CartDTO }> {
   const code = shareCode.trim().toUpperCase();
 
   await withTransaction(async (client) => {
@@ -329,7 +329,7 @@ export async function checkoutGroupToHostCart(
 export async function placeAllGroupOrders(
   shareCode: string,
   host: UserProfile,
-): Promise<{ group: GroupOrderDTO; orders: OrderDTO[] }> {
+): Promise<{ group: GroupOrderRecord; orders: OrderRecord[] }> {
   const code = shareCode.trim().toUpperCase();
   const userCoords = resolveCityCoords(host.city);
 
@@ -430,7 +430,7 @@ export async function placeAllGroupOrders(
       byRestaurant.set(rid, entry);
     }
 
-    const orders: OrderDTO[] = [];
+    const orders: OrderRecord[] = [];
 
     for (const rest of byRestaurant.values()) {
       const totalAmount = rest.items.reduce((s, i) => s + i.line_total, 0);
@@ -438,8 +438,7 @@ export async function placeAllGroupOrders(
       const etaMins = calculateEtaMins(maxPrep, userCoords.lat, userCoords.lng, rest.lat, rest.lng);
       const confirmationId = `grp_${code.toLowerCase()}_${crypto.randomBytes(6).toString("hex")}`;
       const cartHash = computeCartHash(
-        host.id,
-        rest.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, price: i.price })),
+        rest.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, unit_price: i.price })),
       );
 
       await client.query(
@@ -461,7 +460,7 @@ export async function placeAllGroupOrders(
         restaurant_name: rest.restaurant_name,
         items_snapshot: rest.items,
         total_amount: Number(row.total_amount),
-        status: row.status as OrderDTO["status"],
+        status: row.status as OrderRecord["status"],
         eta_mins: Number(row.eta_mins),
         confirmation_id: row.confirmation_id as string,
         created_at: new Date(row.created_at as string).toISOString(),
@@ -486,7 +485,7 @@ async function buildGroupDTO(
   shareCode: string,
   viewerUserId?: string,
   menuRestaurantId?: string,
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   const code = shareCode.trim().toUpperCase();
   const groupRes = await client.query(
     `SELECT g.id, g.share_code, g.city, g.mode, g.restaurant_id, g.host_user_id, g.status, r.name AS restaurant_name
@@ -570,7 +569,7 @@ async function buildGroupDTO(
   const combinedDiet = strictestDiet(members.map((m) => m.diet));
   const combinedAllergens = unionAllergens(members.map((m) => m.allergens));
 
-  const dto: GroupOrderDTO = {
+  const dto: GroupOrderRecord = {
     id: group.id as string,
     share_code: group.share_code as string,
     city: group.city as string,
@@ -627,7 +626,7 @@ export async function switchGroupRestaurant(
   host: UserProfile,
   restaurantId: string,
   keepExisting = true,
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   const code = shareCode.trim().toUpperCase();
   const targetRestId = restaurantId.trim().toUpperCase();
 
@@ -688,6 +687,6 @@ export async function getGroupOrder(
   shareCode: string,
   viewerUserId?: string,
   menuRestaurantId?: string,
-): Promise<GroupOrderDTO> {
+): Promise<GroupOrderRecord> {
   return buildGroupDTO(pool, shareCode, viewerUserId, menuRestaurantId);
 }
