@@ -456,6 +456,7 @@ export async function placeAllGroupOrders(
       const row = orderRes.rows[0]!;
       orders.push({
         id: row.id as string,
+        user_id: host.id,
         restaurant_id: row.restaurant_id as string,
         restaurant_name: rest.restaurant_name,
         items_snapshot: rest.items,
