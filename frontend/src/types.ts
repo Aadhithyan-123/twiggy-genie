@@ -24,6 +24,7 @@ export interface Restaurant {
   safe_summary: string;
   injection_flag: boolean;
   avg_price: number;
+  avg_price_for_two?: number;
   eta_mins: number;
 }
 
@@ -110,6 +111,9 @@ export interface OrderRecord {
   status: string;
   eta_mins: number;
   confirmation_id: string;
+  group_share_code?: string;
+  group_mode?: string;
+  group_members?: string[];
   created_at: string;
   updated_at: string;
 }

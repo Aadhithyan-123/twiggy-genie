@@ -227,7 +227,6 @@ export function GroupOrderView({
     try {
       const res = await api.placeAllGroup(group.share_code);
       setGroup(res.group);
-      setPlaceAllConfirmOpen(false);
       onSuccess(
         `Placed ${res.orders.length} live order${res.orders.length === 1 ? "" : "s"} across restaurants!`,
       );
