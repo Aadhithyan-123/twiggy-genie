@@ -52,7 +52,7 @@ GEMINI_API_KEY="YOUR_GEMINI_API_KEY" ./start.sh
   }
   ```
 
-## Feature Matrix (130/130 Target)
+## Feature Matrix (Status)
 
 | ID | Requirement | Implementation |
 | :--- | :--- | :--- |
