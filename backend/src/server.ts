@@ -1,5 +1,8 @@
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ZodError } from "zod";
 import { env } from "./config/env.js";
 import { pool } from "./db/pool.js";
@@ -14,6 +17,11 @@ import { ordersRouter } from "./routes/orders.js";
 import { DomainError } from "./services/commerce.js";
 
 const app = express();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const frontendDistDir = path.resolve(__dirname, "../../frontend/dist");
+const frontendIndexHtml = path.join(frontendDistDir, "index.html");
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
@@ -49,7 +57,6 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-// Remote Streamable HTTP MCP Server (stateless per-request, Bearer + Origin validated, exact 8 tools)
 app.post("/mcp", handleMcpRequest);
 app.get("/mcp", (_req, res) => {
   res.status(405).json({ error: "METHOD_NOT_ALLOWED", message: "Stateless Streamable HTTP MCP accepts POST" });
@@ -65,6 +72,24 @@ app.use("/api", chatRouter);
 app.use("/api", agentRouter);
 app.use("/api", groupsRouter);
 app.use("/api", contextRouter);
+
+if (fs.existsSync(frontendDistDir) && fs.existsSync(frontendIndexHtml)) {
+  app.use(express.static(frontendDistDir));
+  app.get("*", (req, res, next) => {
+    if (
+      req.path === "/api" ||
+      req.path.startsWith("/api/") ||
+      req.path === "/mcp" ||
+      req.path.startsWith("/mcp/") ||
+      req.path === "/health" ||
+      req.path.startsWith("/health/")
+    ) {
+      next();
+      return;
+    }
+    res.sendFile(frontendIndexHtml);
+  });
+}
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof DomainError) {

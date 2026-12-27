@@ -1,10 +1,9 @@
 services:
   - type: web
-    name: twiggy-genie-backend
+    name: twiggy-genie
     runtime: node
-    rootDir: backend
-    buildCommand: npm install --include=dev && npm run build
-    startCommand: npm run start
+    buildCommand: npm --prefix frontend install --include=dev && npm --prefix frontend run build && npm --prefix backend install --include=dev && npm --prefix backend run build
+    startCommand: npm --prefix backend run start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -29,17 +28,3 @@ services:
         value: "true"
       - key: SSE_STEP_INTERVAL_MS
         value: "5000"
-
-  - type: web
-    name: twiggy-genie-frontend
-    runtime: static
-    rootDir: frontend
-    buildCommand: npm install --include=dev && npm run build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: VITE_API_BASE_URL
-        sync: false

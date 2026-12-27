@@ -12,7 +12,21 @@ import type {
   UserProfile,
 } from "../types";
 
-const BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+function resolveApiBase(): string {
+  const explicit = (import.meta.env.VITE_API_BASE ?? import.meta.env.VITE_API_BASE_URL ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (explicit) return explicit;
+  if (typeof window !== "undefined") {
+    const { hostname } = window.location;
+    if (hostname === "localhost" || hostname === "127.0.0.1") {
+      return "http://127.0.0.1:3001";
+    }
+  }
+  return "";
+}
+
+const BASE = resolveApiBase();
 
 function getToken(): string | null {
   return localStorage.getItem("twiggy_token");
@@ -40,7 +54,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(
       BASE
         ? `Cannot reach backend server at ${BASE}. Make sure the backend is running and CORS_ORIGINS allows this site.`
-        : "Cannot reach the backend API server. Make sure the backend is running on port 3001 (or set VITE_API_BASE_URL when deployed).",
+        : "Cannot reach the backend API server. Make sure the backend is running on port 3001 (or set VITE_API_BASE when using a separate API host).",
     );
   }
   const data = await res.json().catch(() => ({}));

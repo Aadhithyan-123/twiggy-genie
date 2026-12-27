@@ -262,7 +262,8 @@ function isOriginAllowed(req: Request): boolean {
   if (!origin) return true; // Non-browser MCP clients omit Origin header
   if (env.NODE_ENV !== "production" && origin.startsWith("http://localhost")) return true;
   if (env.NODE_ENV !== "production" && origin.startsWith("http://127.0.0.1")) return true;
-  return env.mcpAllowedOrigins.includes(origin);
+  const normalized = origin.replace(/\/+$/, "");
+  return env.mcpAllowedOrigins.includes(normalized);
 }
 
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {

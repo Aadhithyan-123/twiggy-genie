@@ -11,6 +11,7 @@ const EnvSchema = z.object({
     .min(32, "CONFIRMATION_HMAC_SECRET must be at least 32 characters")
     .optional(),
   JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(604800),
+  RENDER_EXTERNAL_URL: z.string().optional().default(""),
   CORS_ORIGINS: z.string().default("http://localhost:5173,http://127.0.0.1:5173"),
   MCP_ALLOWED_ORIGINS: z
     .string()
@@ -34,13 +35,23 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+const renderExternalOrigin = parsed.data.RENDER_EXTERNAL_URL.trim().replace(/\/+$/, "");
+
+function parseOrigins(raw: string, extraOrigin: string): string[] {
+  const list = raw
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (extraOrigin) {
+    list.push(extraOrigin);
+  }
+  return Array.from(new Set(list));
+}
+
 export const env = {
   ...parsed.data,
   CONFIRMATION_HMAC_SECRET: parsed.data.CONFIRMATION_HMAC_SECRET ?? parsed.data.JWT_SECRET,
-  corsOrigins: parsed.data.CORS_ORIGINS.split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean),
-  mcpAllowedOrigins: parsed.data.MCP_ALLOWED_ORIGINS.split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean),
+  renderExternalOrigin,
+  corsOrigins: parseOrigins(parsed.data.CORS_ORIGINS, renderExternalOrigin),
+  mcpAllowedOrigins: parseOrigins(parsed.data.MCP_ALLOWED_ORIGINS, renderExternalOrigin),
 };
