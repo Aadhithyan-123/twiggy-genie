@@ -53,13 +53,11 @@ export function ProfileDrawer({ user, open, onClose, onUpdated, onAccountDeleted
   const [budget, setBudget] = useState(user.budget ? String(user.budget) : "500");
   const [saving, setSaving] = useState(false);
   const [safetyPrompt, setSafetyPrompt] = useState<{ count: number; fields: string[] } | null>(null);
-  const [secPanel, setSecPanel] = useState<"none" | "change" | "forgot">("none");
+  const [secPanel, setSecPanel] = useState<"none" | "change">("none");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [showSecPw, setShowSecPw] = useState(false);
-  const [resetToken, setResetToken] = useState("");
-  const [resetStep, setResetStep] = useState<"request" | "confirm">("request");
   const [secBusy, setSecBusy] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
@@ -78,8 +76,6 @@ export function ProfileDrawer({ user, open, onClose, onUpdated, onAccountDeleted
     setNewPassword("");
     setConfirmNewPassword("");
     setShowSecPw(false);
-    setResetToken("");
-    setResetStep("request");
     setDeleteConfirmOpen(false);
     setBudget(user.budget ? String(user.budget) : "500");
   }, [open, user]);
@@ -173,45 +169,6 @@ export function ProfileDrawer({ user, open, onClose, onUpdated, onAccountDeleted
       onSuccess(res.message || "Password updated.");
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not change password");
-    } finally {
-      setSecBusy(false);
-    }
-  };
-
-  const handleForgotRequest = async () => {
-    setSecBusy(true);
-    try {
-      const res = await api.requestPasswordReset(user.email);
-      setResetToken(res.token ?? "");
-      setResetStep("confirm");
-      onSuccess(res.message);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not generate reset token");
-    } finally {
-      setSecBusy(false);
-    }
-  };
-
-  const handleForgotReset = async () => {
-    if (!resetToken.trim()) {
-      onError("Enter the 10-minute reset token first.");
-      return;
-    }
-    if (newPassword.length < 6) {
-      onError("New password must be at least 6 characters.");
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      onError("New passwords do not match.");
-      return;
-    }
-    setSecBusy(true);
-    try {
-      await api.resetPasswordWithToken(resetToken.trim(), newPassword);
-      onSuccess("Password reset. Please sign in again with your new password.");
-      onAccountDeleted();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not reset password");
     } finally {
       setSecBusy(false);
     }
@@ -454,17 +411,6 @@ export function ProfileDrawer({ user, open, onClose, onUpdated, onAccountDeleted
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSecPanel((p) => (p === "forgot" ? "none" : "forgot"));
-                      setNewPassword("");
-                      setConfirmNewPassword("");
-                    }}
-                    className="rounded-md border border-[#B45309]/35 bg-[#FEF6EA] px-2.5 py-1 text-[11px] font-medium text-[#92400E] hover:bg-[#FDEFC8]"
-                  >
-                    Forgot Password
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setDeleteConfirmOpen(true)}
                     className="rounded-md border border-[#B91C1C]/35 bg-[#FCEEEE] px-2.5 py-1 text-[11px] font-semibold text-[#B91C1C] hover:bg-[#B91C1C] hover:text-white"
                   >
@@ -518,64 +464,6 @@ export function ProfileDrawer({ user, open, onClose, onUpdated, onAccountDeleted
                 </div>
               )}
 
-              {secPanel === "forgot" && (
-                <div className="mt-3 space-y-2.5 rounded-lg border border-[#B45309]/35 bg-[#FEF6EA] p-3">
-                  <p className="text-[11px] text-[#92400E]">
-                    Request a 10-minute single-use reset token for <strong>{user.email}</strong>.
-                    {" "}(Demo mode displays the token here; production sends it by email.)
-                  </p>
-                  {resetStep === "request" ? (
-                    <button
-                      type="button"
-                      disabled={secBusy}
-                      onClick={() => void handleForgotRequest()}
-                      className="rounded bg-[#B45309] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#92400E] disabled:opacity-50"
-                    >
-                      {secBusy ? "Generating token..." : "Send Reset Token"}
-                    </button>
-                  ) : (
-                    <>
-                      <input
-                        type="text"
-                        value={resetToken}
-                        onChange={(e) => setResetToken(e.target.value)}
-                        placeholder="Reset Token (10-min TTL)"
-                        className="w-full rounded border border-[#E6E2DC] bg-white px-2.5 py-1.5 font-mono text-xs"
-                      />
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <input
-                          type={showSecPw ? "text" : "password"}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="At least 6 characters"
-                          className="rounded border border-[#E6E2DC] bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <input
-                          type={showSecPw ? "text" : "password"}
-                          value={confirmNewPassword}
-                          onChange={(e) => setConfirmNewPassword(e.target.value)}
-                          placeholder="Re-enter new password"
-                          className="rounded border border-[#E6E2DC] bg-white px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#92400E]">
-                          <input type="checkbox" checked={showSecPw} onChange={(e) => setShowSecPw(e.target.checked)} />
-                          Show passwords
-                        </label>
-                        <button
-                          type="button"
-                          disabled={secBusy}
-                          onClick={() => void handleForgotReset()}
-                          className="rounded bg-[#B45309] px-3 py-1 text-xs font-semibold text-white hover:bg-[#92400E] disabled:opacity-50"
-                        >
-                          {secBusy ? "Resetting..." : "Reset Password"}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
             </div>
           </motion.div>
         </div>
