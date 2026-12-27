@@ -28,3 +28,7 @@ services:
         value: "true"
       - key: SSE_STEP_INTERVAL_MS
         value: "5000"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: "Twiggy Genie <onboarding@resend.dev>"

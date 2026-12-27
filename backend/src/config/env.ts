@@ -27,6 +27,8 @@ const EnvSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   OPENWEATHER_API_KEY: z.string().default(""),
+  RESEND_API_KEY: z.string().default(""),
+  RESEND_FROM_EMAIL: z.string().default("Twiggy Genie <onboarding@resend.dev>"),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

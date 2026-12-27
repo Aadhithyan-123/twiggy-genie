@@ -10,6 +10,8 @@ import {
   verifyPassword,
   type AuthenticatedRequest,
 } from "../middleware/auth.js";
+import { env } from "../config/env.js";
+import { sendPasswordResetEmail } from "../services/email.js";
 import { normalizeAllergens } from "../services/guardrails.js";
 
 const DietSchema = z.enum(["veg", "jain", "eggetarian", "nonveg"]);
@@ -38,6 +40,28 @@ const ProfilePatchSchema = z.object({
   allergens: z.array(z.string()).optional(),
   budget: z.number().int().positive().nullable().optional(),
 });
+
+const ForgotRequestSchema = z.object({
+  email: z.string().trim().email(),
+});
+
+const ForgotResetSchema = z.object({
+  token: z.string().trim().min(16).max(128),
+  newPassword: z.string().min(8).max(128),
+});
+
+async function ensureResetTable(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
 
 const ChangePasswordSchema = z.object({
   currentPassword: z.string().min(1),
@@ -145,6 +169,105 @@ authRouter.patch("/auth/profile", requireAuth, async (req: AuthenticatedRequest,
     res.json({ user: rows[0] });
   } catch (err) {
     next(err);
+  }
+});
+
+authRouter.post("/auth/forgot-password/request", async (req, res, next) => {
+  try {
+    const body = ForgotRequestSchema.parse(req.body);
+    const email = body.email.toLowerCase();
+    await ensureResetTable();
+
+    const hasResend = Boolean(env.RESEND_API_KEY);
+    if (!hasResend && env.NODE_ENV === "production") {
+      res.status(503).json({
+        error: "EMAIL_NOT_CONFIGURED",
+        message: "Password reset email service is not configured. Set RESEND_API_KEY on the server.",
+      });
+      return;
+    }
+
+    const { rows } = await pool.query(`SELECT id FROM users WHERE LOWER(email) = $1`, [email]);
+    const user = rows[0];
+    if (!user) {
+      res.json({
+        ok: true,
+        expires_in_seconds: 600,
+        message: "If an account exists for that email, a 10-minute reset token has been sent.",
+      });
+      return;
+    }
+
+    const rawToken = crypto.randomBytes(16).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+
+    await pool.query(
+      `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
+      [user.id],
+    );
+    await pool.query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+       VALUES ($1, $2, NOW() + INTERVAL '10 minutes')`,
+      [user.id, tokenHash],
+    );
+
+    if (hasResend) {
+      await sendPasswordResetEmail(email, rawToken);
+      res.json({
+        ok: true,
+        expires_in_seconds: 600,
+        message: "If an account exists for that email, a 10-minute reset token has been sent.",
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      expires_in_seconds: 600,
+      token: rawToken,
+      message: "10-minute single-use reset token generated (local dev mode).",
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post("/auth/forgot-password/reset", async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const body = ForgotResetSchema.parse(req.body);
+    const tokenHash = crypto.createHash("sha256").update(body.token.trim()).digest("hex");
+    await ensureResetTable();
+
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `UPDATE password_reset_tokens
+       SET used_at = NOW()
+       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id`,
+      [tokenHash],
+    );
+    const consumed = rows[0];
+    if (!consumed) {
+      await client.query("ROLLBACK");
+      res.status(400).json({
+        error: "INVALID_OR_EXPIRED_TOKEN",
+        message: "Reset token is invalid, expired (10-min limit), or already used.",
+      });
+      return;
+    }
+
+    const nextHash = hashPassword(body.newPassword);
+    await client.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [consumed.user_id, nextHash]);
+    await client.query(`DELETE FROM sessions WHERE user_id = $1`, [consumed.user_id]);
+    await client.query("COMMIT");
+
+    res.json({ ok: true, message: "Password reset successfully. Please sign in with your new password." });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    next(err);
+  } finally {
+    client.release();
   }
 });
 

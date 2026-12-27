@@ -82,6 +82,21 @@ export const api = {
 
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
+  requestPasswordReset: (email: string) =>
+    request<{ ok: boolean; token?: string; expires_in_seconds: number; message: string }>(
+      "/api/auth/forgot-password/request",
+      {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      },
+    ),
+
+  resetPasswordWithToken: (token: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/forgot-password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, newPassword }),
+    }),
+
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: boolean; message: string }>("/api/auth/change-password", {
       method: "POST",
